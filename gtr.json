@@ -1,0 +1,19 @@
+{
+    "$schema": "https://raw.githubusercontent.com/shibisty/gtr/main/schema/gtr.schema.json",
+    "name": "mock-studio",
+    "version": "0.1.0",
+    "license": "MIT",
+    "repository": "github:shibisty/mock.go-gui",
+    "engines": {
+        "go": ">=1.24"
+    },
+    "dependencies": {
+        "mock": "github:shibisty/mock.go#^0.2.0",
+        "fyne.io/fyne/v2": "~2.8.3",
+        "go.yaml.in/yaml/v3": "~3.0.6"
+    },
+    "scripts": {
+        "test": "go test ./...",
+        "screenshots": "SHOT=../../docs/screenshots go test -run TestShot ./internal/ui/"
+    }
+}

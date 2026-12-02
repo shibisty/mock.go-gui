@@ -1,0 +1,16 @@
+Mock Studio — Copyright (c) 2026 shibisty, MIT License (LICENSE).
+
+Mock Studio is built on:
+- Fyne (https://fyne.io, https://github.com/fyne-io/fyne) — Copyright (C) 2018 Fyne.io
+  developers (see its AUTHORS file), BSD 3-Clause License: the user interface toolkit, linked
+  into every build, with its dependencies (each under its own license, listed in Fyne's
+  go.mod).
+- mock.go (https://github.com/shibisty/mock.go) — Copyright (c) 2026 shibisty, MIT License:
+  the mock servers, the OpenAPI engine, the Postman support and the presets. mock.go ports
+  Mock Service Worker, Prism, openapi-to-postmanv2, stripe-mock, @octokit/fixtures-server,
+  oauth2-mock-server and other projects; their notices are in mock.go's NOTICE file and
+  apply to the binaries of Mock Studio as well.
+- go.yaml.in/yaml/v3 — Copyright (c) 2006-2011 Canonical Ltd, 2011-2019 the yaml Authors,
+  MIT and Apache License 2.0.
+
+The app icon (Icon.png, packaging/icon.svg) is original to Mock Studio.

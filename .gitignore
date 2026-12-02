@@ -1,0 +1,12 @@
+*.exe
+*.dll
+*.msix
+*.apk
+*.aab
+*.ipa
+*.app/
+*.tar.xz
+coverage.out
+gtr_modules/
+*.test
+/dist/

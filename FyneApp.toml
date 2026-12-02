@@ -1,0 +1,14 @@
+Website = "https://github.com/shibisty/mock.go-gui"
+
+[Details]
+  Icon = "Icon.png"
+  Name = "Mock Studio"
+  ID = "io.github.shibisty.mockstudio"
+  Version = "0.1.0"
+  Build = 1
+
+[LinuxAndBSD]
+  GenericName = "API mock server"
+  Categories = ["Development"]
+  Comment = "Mock HTTP APIs from OpenAPI documents, Postman collections and presets"
+  Keywords = ["mock", "api", "openapi", "postman", "http", "server"]

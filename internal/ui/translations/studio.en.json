@@ -1,0 +1,14 @@
+{
+  "{{.Count}} requests": {
+    "one": "{{.Count}} request",
+    "other": "{{.Count}} requests"
+  },
+  "{{.Count}} bytes of binary data": {
+    "one": "{{.Count}} byte of binary data",
+    "other": "{{.Count}} bytes of binary data"
+  },
+  "The document is valid: {{.Count}} routes.": {
+    "one": "The document is valid: {{.Count}} route.",
+    "other": "The document is valid: {{.Count}} routes."
+  }
+}
