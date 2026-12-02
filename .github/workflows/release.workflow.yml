@@ -5,7 +5,7 @@ name: Release
 #
 # Signing is optional: without the secrets the packages are unsigned (Windows .exe and
 # .msix — the Microsoft Store signs what it publishes; macOS .app; Android .apk signed with
-# a debug key; iOS only as a simulator build). See docs/stores.md for the secrets.
+# a debug key; iOS only a compile check). See docs/stores.md for the secrets.
 
 on:
   push:
@@ -70,7 +70,7 @@ jobs:
       - name: Linux packages
         if: matrix.target == 'linux'
         run: |
-          sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev
+          sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev libwayland-dev
           fyne package -os linux -release -app-version ${{ steps.version.outputs.version }} -app-build ${{ steps.version.outputs.build }}
           mv "Mock Studio.tar.xz" "dist/MockStudio-${{ steps.version.outputs.version }}-${{ matrix.name }}.tar.xz"
 
@@ -121,13 +121,17 @@ jobs:
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           v=${{ steps.version.outputs.version }}
+          # One build per architecture (the darwin/<arch> target sets GOARCH and the C
+          # compiler's -arch), then one universal binary in the arm64 bundle.
           for arch in arm64 amd64; do
-            GOARCH=$arch CGO_ENABLED=1 fyne package -os darwin -release -app-version $v -app-build ${{ steps.version.outputs.build }}
+            fyne package -os darwin/$arch -release -app-version $v -app-build ${{ steps.version.outputs.build }}
             mv "Mock Studio.app" "Mock Studio-$arch.app"
           done
+          exe="$(ls "Mock Studio-arm64.app/Contents/MacOS")"
           cp -R "Mock Studio-arm64.app" "Mock Studio.app"
-          bin="Mock Studio.app/Contents/MacOS/$(ls "Mock Studio-arm64.app/Contents/MacOS")"
-          lipo -create "Mock Studio-arm64.app/Contents/MacOS/"* "Mock Studio-amd64.app/Contents/MacOS/"* -output "$bin"
+          lipo -create "Mock Studio-arm64.app/Contents/MacOS/$exe" "Mock Studio-amd64.app/Contents/MacOS/$exe" \
+            -output "Mock Studio.app/Contents/MacOS/$exe"
+          lipo -info "Mock Studio.app/Contents/MacOS/$exe"
           if [ -n "$MACOS_CERTIFICATE" ]; then
             echo "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
             security create-keychain -p ci "$RUNNER_TEMP/ci.keychain"
@@ -156,18 +160,20 @@ jobs:
         run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           v=${{ steps.version.outputs.version }}
-          fyne package -os android -release -app-version $v -app-build ${{ steps.version.outputs.build }}
-          mv "Mock Studio.apk" "dist/MockStudio-$v-android.apk"
+          # Without -release fyne writes a debug-signed .apk; with -release an unsigned .aab.
+          fyne package -os android -app-version $v -app-build ${{ steps.version.outputs.build }}
+          mv ./*.apk "dist/MockStudio-$v-android.apk"
           if [ -n "$ANDROID_KEYSTORE" ]; then
             echo "$ANDROID_KEYSTORE" | base64 --decode > "$RUNNER_TEMP/upload.keystore"
             fyne release -os android -app-version $v -app-build ${{ steps.version.outputs.build }} \
               -keystore "$RUNNER_TEMP/upload.keystore" -keystore-pass "$ANDROID_KEYSTORE_PASSWORD" \
               -key-name "$ANDROID_KEY_NAME" -key-pass "$ANDROID_KEY_PASSWORD"
-            mv "Mock Studio.aab" "dist/MockStudio-$v-android.aab"
+            mv ./*.aab "dist/MockStudio-$v-android.aab"
           fi
 
-      # iOS: an .ipa for the App Store when the distribution certificate and profile are set,
-      # otherwise a simulator build that checks the app compiles for iOS.
+      # iOS: an .ipa for the App Store when the distribution certificate and profile are set.
+      # fyne needs a signing certificate even for simulator builds, so without one the job
+      # only checks that the app compiles for iOS.
       - name: iOS packages
         if: matrix.target == 'ios'
         env:
@@ -179,8 +185,11 @@ jobs:
         run: |
           v=${{ steps.version.outputs.version }}
           if [ -z "$IOS_CERTIFICATE" ]; then
-            fyne package -os iossimulator -app-version $v -app-build ${{ steps.version.outputs.build }}
-            ditto -c -k --keepParent "Mock Studio.app" "dist/MockStudio-$v-ios-simulator.zip"
+            sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+            CGO_ENABLED=1 GOOS=ios GOARCH=arm64 \
+              CC="$(xcrun --sdk iphoneos --find clang) -isysroot $sdk -arch arm64 -miphoneos-version-min=13.0" \
+              CGO_CFLAGS="-fembed-bitcode=off" go build -o /dev/null .
+            echo "::notice::No iOS signing secrets: the app compiles for iOS, no .ipa was made."
             exit 0
           fi
           echo "$IOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/ios.p12"
@@ -200,7 +209,7 @@ jobs:
         with:
           name: ${{ matrix.name }}
           path: dist/*
-          if-no-files-found: error
+          if-no-files-found: ${{ matrix.target == 'ios' && 'ignore' || 'error' }}
 
   release:
     needs: build

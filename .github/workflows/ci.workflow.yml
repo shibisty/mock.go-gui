@@ -43,7 +43,7 @@ jobs:
         run: gtr install # generates go.mod; switch to `gtr ci` once gtr.lock is committed
       - name: OpenGL and X11 headers (Fyne)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev
+        run: sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev libwayland-dev
       - name: gofmt
         if: runner.os == 'Linux'
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
@@ -88,7 +88,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: gtr install
       - name: OpenGL and X11 headers (Fyne)
-        run: sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev
+        run: sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev libwayland-dev
       - name: staticcheck
         env:
           GOPROXY: https://proxy.golang.org,direct # to fetch staticcheck itself
