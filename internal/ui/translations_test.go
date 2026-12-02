@@ -12,7 +12,7 @@ import (
 
 var (
 	localized = regexp.MustCompile(`lang\.(?:L|LocalizePlural)\("((?:[^"\\]|\\.)*)"`)
-	constText = regexp.MustCompile(`(?m)^\s*(?:source\w+|modePostmanLabel)\s*=\s*"([^"]+)"`)
+	constText = regexp.MustCompile(`(?m)^\s*(?:source\w+|modePostmanLabel|cert(?:LocalCA|Own))\s*=\s*"([^"]+)"`)
 )
 
 // TestTranslations checks that every text the UI localizes has a Ukrainian and a Russian

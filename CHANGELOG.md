@@ -18,6 +18,9 @@ All notable changes to this project are documented in this file. The format foll
     connection (name, host, port, CORS, start with the app), Prism's options (dynamic
     responses, errors, examples, optional properties, seed) and the Postman mock server's
     (mode, environment, body and header matching, delay, seed).
+  - HTTPS: a server can answer on `https://` with a certificate from the local CA
+    (mkcert's, through mock.go 0.3.0) or from its own certificate and key files; the HTTPS
+    menu installs the CA in the system's trust stores or exports it.
   - Export as a Postman collection: an OpenAPI document or a preset's specification,
     converted as Postman imports it.
   - The workspace (servers and documents) is saved in the app's storage.

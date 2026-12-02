@@ -83,6 +83,11 @@ type Server struct {
 	Host string `json:"host"`
 	Port int    `json:"port"`
 	CORS bool   `json:"cors"`
+	// HTTPS serves TLS: with CertFile and KeyFile (PEM) when set, else with a certificate
+	// from the local CA (mkcert's, see mock/tlscert).
+	HTTPS    bool   `json:"https,omitempty"`
+	CertFile string `json:"certFile,omitempty"`
+	KeyFile  string `json:"keyFile,omitempty"`
 
 	Prism   PrismOptions   `json:"prism"`
 	Postman PostmanOptions `json:"postman"`
@@ -98,6 +103,8 @@ func (s *Server) Validate() error {
 		return errors.New("the name is empty")
 	case s.Port < 0 || s.Port > 65535:
 		return fmt.Errorf("port %d is out of range 0-65535", s.Port)
+	case s.HTTPS && (s.CertFile == "") != (s.KeyFile == ""):
+		return errors.New("a certificate file needs its key file, and the other way round")
 	}
 	switch s.Kind {
 	case KindOpenAPI:

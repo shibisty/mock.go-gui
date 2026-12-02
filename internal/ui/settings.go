@@ -23,6 +23,12 @@ type settingsTab struct {
 	hostSelect       *widget.SelectEntry
 	cors, autoStart  *widget.Check
 
+	https             *widget.Check
+	certSource        *widget.RadioGroup
+	certFile, keyFile *widget.Entry
+	certFiles         *fyne.Container
+	certRows          *fyne.Container
+
 	mode                                    *widget.RadioGroup
 	prismGroup, postmanGroup                *fyne.Container
 	dynamic, errors, ignoreExamples, fill   *widget.Check
@@ -34,6 +40,9 @@ type settingsTab struct {
 var (
 	modePostmanLabel = "Postman mock server"
 	modePrismLabel   = "Prism"
+
+	certLocalCA = "Local CA"
+	certOwn     = "My certificate files"
 )
 
 // usesPrism tells whether a server's answers come from the OpenAPI engine (Prism's
@@ -63,6 +72,18 @@ func newSettingsTab(v *serverView) *settingsTab {
 	t.port.Validator = validatePort
 	t.cors = widget.NewCheck(lang.L("Answer CORS requests"), nil)
 	t.autoStart = widget.NewCheck(lang.L("Start with Mock Studio"), nil)
+	t.https = widget.NewCheck(lang.L("Serve HTTPS"), func(bool) { t.showCertRows() })
+	t.certSource = widget.NewRadioGroup([]string{lang.L(certLocalCA), lang.L(certOwn)}, func(string) { t.showCertRows() })
+	t.certSource.Horizontal = true
+	t.certSource.Required = true
+	t.certFile = widget.NewEntry()
+	t.certFile.SetPlaceHolder("/path/to/cert.pem")
+	t.keyFile = widget.NewEntry()
+	t.keyFile.SetPlaceHolder("/path/to/key.pem")
+	t.certFiles = container.NewVBox(widget.NewForm(
+		widget.NewFormItem(lang.L("Certificate"), t.certFile),
+		widget.NewFormItem(lang.L("Key"), t.keyFile),
+	))
 
 	t.dynamic = widget.NewCheck(lang.L("Generate responses from the schemas (dynamic)"), nil)
 	t.errors = widget.NewCheck(lang.L("Report responses that violate the document (errors)"), nil)
@@ -120,8 +141,12 @@ func newSettingsTab(v *serverView) *settingsTab {
 		portItem,
 		widget.NewFormItem("", t.cors),
 		widget.NewFormItem("", t.autoStart),
+		widget.NewFormItem("", t.https),
 	)
-	items := []fyne.CanvasObject{widget.NewCard(lang.L("Connection"), "", form)}
+	tlsHint := widget.NewLabel(lang.L("The local CA issues a certificate for localhost, 127.0.0.1, ::1 and the host. Trust it once: HTTPS → Trust the local CA."))
+	tlsHint.Wrapping = fyne.TextWrapWord
+	t.certRows = container.NewVBox(t.certSource, t.certFiles, tlsHint)
+	items := []fyne.CanvasObject{widget.NewCard(lang.L("Connection"), "", container.NewVBox(form, t.certRows))}
 	sv := v.sv
 	if sv.Kind == workspace.KindPostman {
 		items = append(items, widget.NewCard(lang.L("Mode"), lang.L("How the collection is mocked"), t.mode))
@@ -151,6 +176,15 @@ func (t *settingsTab) load() {
 	t.port.SetText(strconv.Itoa(sv.Port))
 	t.cors.SetChecked(sv.CORS)
 	t.autoStart.SetChecked(sv.AutoStart)
+	t.https.SetChecked(sv.HTTPS)
+	t.certFile.SetText(sv.CertFile)
+	t.keyFile.SetText(sv.KeyFile)
+	if sv.CertFile != "" || sv.KeyFile != "" {
+		t.certSource.SetSelected(lang.L(certOwn))
+	} else {
+		t.certSource.SetSelected(lang.L(certLocalCA))
+	}
+	t.showCertRows()
 	t.dynamic.SetChecked(sv.Prism.Dynamic)
 	t.errors.SetChecked(sv.Prism.Errors)
 	t.ignoreExamples.SetChecked(sv.Prism.IgnoreExamples)
@@ -171,6 +205,24 @@ func (t *settingsTab) load() {
 		t.mode.SetSelected(lang.L(modePostmanLabel))
 	}
 	t.showGroups()
+}
+
+// showCertRows shows the certificate options when HTTPS is on, and the file entries when
+// the certificate comes from files.
+func (t *settingsTab) showCertRows() {
+	if t.certRows == nil {
+		return
+	}
+	if !t.https.Checked {
+		t.certRows.Hide()
+		return
+	}
+	t.certRows.Show()
+	if t.certSource.Selected == lang.L(certOwn) {
+		t.certFiles.Show()
+	} else {
+		t.certFiles.Hide()
+	}
 }
 
 func (t *settingsTab) selectedMode() workspace.Mode {
@@ -210,6 +262,14 @@ func (t *settingsTab) settings() (*workspace.Server, error) {
 	sv.Port, _ = strconv.Atoi(strings.TrimSpace(t.port.Text))
 	sv.CORS = t.cors.Checked
 	sv.AutoStart = t.autoStart.Checked
+	sv.HTTPS = t.https.Checked
+	sv.CertFile, sv.KeyFile = "", ""
+	if sv.HTTPS && t.certSource.Selected == lang.L(certOwn) {
+		sv.CertFile, sv.KeyFile = strings.TrimSpace(t.certFile.Text), strings.TrimSpace(t.keyFile.Text)
+		if sv.CertFile == "" || sv.KeyFile == "" {
+			return nil, errors.New(lang.L("Enter the certificate and key files"))
+		}
+	}
 	sv.Prism = workspace.PrismOptions{
 		Dynamic: t.dynamic.Checked, Errors: t.errors.Checked, IgnoreExamples: t.ignoreExamples.Checked,
 		NoFillProperties: !t.fill.Checked, Seed: strings.TrimSpace(t.prismSeed.Text),

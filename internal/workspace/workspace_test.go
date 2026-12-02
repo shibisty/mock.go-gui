@@ -147,6 +147,7 @@ func TestValidate(t *testing.T) {
 		{Name: "x", Kind: KindPostman, Document: "d", Mode: "other"},
 		{Name: "x", Kind: KindPreset, Preset: "nope"},
 		{Name: "x", Kind: "nope"},
+		{Name: "x", Kind: KindPreset, Preset: "stripe", HTTPS: true, CertFile: "c.pem"},
 	}
 	for _, s := range bad {
 		if err := s.Validate(); err == nil {

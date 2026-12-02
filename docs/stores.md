@@ -94,6 +94,7 @@ and watch every request and response live.
 - Postman collections answer like a Postman mock server — saved examples matched by URL,
   query, headers and body, with dynamic variables and templates — or like Prism.
 - Export any OpenAPI document or preset as a Postman collection.
+- HTTPS with a certificate from a local CA (compatible with mkcert) or your own files.
 - English, Ukrainian and Russian.
 
 Built on mock.go and Fyne; open source under the MIT license.

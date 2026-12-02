@@ -29,6 +29,9 @@ settings in the app, and watch every request live.
   from the source URL.
 - **Postman export:** any OpenAPI document or preset as a Postman collection, converted the
   way Postman imports it.
+- **HTTPS:** a server can answer on `https://` with a certificate from a local CA (mkcert's,
+  so a CA trusted with mkcert works as is) or with your own certificate and key files. The
+  HTTPS menu installs the CA in this system's trust stores or exports it for other devices.
 - English, Ukrainian and Russian, by the system language.
 
 | Requests | Settings | Phone |

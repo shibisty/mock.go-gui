@@ -5,6 +5,7 @@ package runner
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"mock/tlscert"
 
 	"mock-studio/internal/workspace"
 )
@@ -49,8 +52,12 @@ type Instance struct {
 type Runner struct {
 	// LogSize is how many requests each server keeps (default 500).
 	LogSize int
+	// CARoot is the local CA's directory for HTTPS servers (default: mkcert's,
+	// tlscert.DefaultRoot()).
+	CARoot string
 
 	mu        sync.Mutex
+	ca        *tlscert.CA
 	instances map[string]*Instance
 	failed    map[string]error
 	logs      map[string]*Log
@@ -95,6 +102,41 @@ func (r *Runner) LogOf(id string) *Log {
 	return l
 }
 
+// CA is the local CA HTTPS servers get their certificates from; it is created on first use.
+func (r *Runner) CA() (*tlscert.CA, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.ca != nil {
+		return r.ca, nil
+	}
+	root := r.CARoot
+	if root == "" {
+		root = tlscert.DefaultRoot()
+	}
+	ca, err := tlscert.Load(root, tlscert.LoadOptions{})
+	if err != nil {
+		return nil, err
+	}
+	r.ca = ca
+	return ca, nil
+}
+
+// tlsConfig is the TLS configuration of an HTTPS server.
+func (r *Runner) tlsConfig(s *workspace.Server, host string) (*tls.Config, error) {
+	if s.CertFile != "" || s.KeyFile != "" {
+		pair, err := tls.LoadX509KeyPair(s.CertFile, s.KeyFile)
+		if err != nil {
+			return nil, err
+		}
+		return &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}, nil
+	}
+	ca, err := r.CA()
+	if err != nil {
+		return nil, err
+	}
+	return ca.ServerConfig(tlscert.ServerHosts(host)...)
+}
+
 // Start starts a server: it listens on its host and port, then builds its handler from its
 // settings and document. A running server with the same ID is stopped first.
 func (r *Runner) Start(s *workspace.Server, doc []byte) error {
@@ -116,6 +158,13 @@ func (r *Runner) start(s *workspace.Server, doc []byte) error {
 	if host == "" {
 		host = "127.0.0.1"
 	}
+	var cfg *tls.Config
+	if s.HTTPS {
+		var err error
+		if cfg, err = r.tlsConfig(s, host); err != nil {
+			return err
+		}
+	}
 	ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(s.Port)))
 	if err != nil {
 		return err
@@ -125,7 +174,12 @@ func (r *Runner) start(s *workspace.Server, doc []byte) error {
 	if host == "0.0.0.0" || host == "::" {
 		urlHost = "localhost"
 	}
-	base := "http://" + net.JoinHostPort(urlHost, strconv.Itoa(port))
+	scheme := "http"
+	if cfg != nil {
+		scheme = "https"
+		ln = tls.NewListener(ln, cfg)
+	}
+	base := scheme + "://" + net.JoinHostPort(urlHost, strconv.Itoa(port))
 	built, err := Build(s, doc, base)
 	if err != nil {
 		_ = ln.Close()

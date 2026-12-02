@@ -1,13 +1,18 @@
 package runner
 
 import (
+	"crypto/tls"
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"mock/tlscert"
 
 	"mock-studio/internal/workspace"
 )
@@ -271,5 +276,80 @@ func TestRecorderStreams(t *testing.T) {
 	res.Body.Close()
 	if log.Entries()[0].Status != 200 {
 		t.Fatal("status")
+	}
+}
+
+func TestHTTPS(t *testing.T) {
+	r := New()
+	r.CARoot = t.TempDir()
+	defer r.StopAll()
+	s := &workspace.Server{ID: "s", Name: "S", Kind: workspace.KindOpenAPI, Document: "d.yaml", HTTPS: true}
+	if err := r.Start(s, []byte(workspace.TemplateOpenAPI)); err != nil {
+		t.Fatal(err)
+	}
+	st := r.Status("s")
+	if !strings.HasPrefix(st.URL, "https://127.0.0.1:") {
+		t.Fatal(st.URL)
+	}
+	ca, err := r.CA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: ca.Pool()}}}
+	res, err := client.Get(st.URL + "/hello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatal(res.StatusCode)
+	}
+	// A preset that puts its address in its answers: the issuer is https.
+	o := &workspace.Server{ID: "o", Name: "O", Kind: workspace.KindPreset, Preset: "oauth2", HTTPS: true}
+	if err := r.Start(o, nil); err != nil {
+		t.Fatal(err)
+	}
+	res, err = client.Get(r.Status("o").URL + "/.well-known/openid-configuration")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if !strings.Contains(string(b), `"issuer":"https://127.0.0.1:`) {
+		t.Fatal(string(b))
+	}
+	// Certificate files of one's own.
+	c, err := ca.Issue([]string{"localhost"}, tlscert.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	key, _ := c.KeyPEM()
+	certFile, keyFile := filepath.Join(dir, "c.pem"), filepath.Join(dir, "k.pem")
+	_ = os.WriteFile(certFile, c.CertPEM(), 0o644)
+	_ = os.WriteFile(keyFile, key, 0o600)
+	f := &workspace.Server{ID: "f", Name: "F", Kind: workspace.KindPreset, Preset: "github", HTTPS: true, CertFile: certFile, KeyFile: keyFile, Host: "localhost"}
+	if err := r.Start(f, nil); err != nil {
+		t.Fatal(err)
+	}
+	res, err = client.Get(r.Status("f").URL + "/ping")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	// Missing files, and a CA that cannot be made.
+	f.CertFile = filepath.Join(dir, "nope.pem")
+	if err := r.Start(f, nil); err == nil {
+		t.Fatal("started with a missing certificate")
+	}
+	bad := New()
+	bad.CARoot = filepath.Join(certFile, "under-a-file")
+	if err := bad.Start(s, []byte(workspace.TemplateOpenAPI)); err == nil {
+		t.Fatal("started without a CA")
+	}
+	def := New()
+	t.Setenv("CAROOT", t.TempDir())
+	if ca, err := def.CA(); err != nil || ca.Root != os.Getenv("CAROOT") {
+		t.Fatal(err)
 	}
 }
