@@ -1,0 +1,229 @@
+name: Release
+
+# Builds Mock Studio for every platform when a v* tag is pushed (or by hand), and attaches
+# the packages to the tag's GitHub release.
+#
+# Signing is optional: without the secrets the packages are unsigned (Windows .exe and
+# .msix — the Microsoft Store signs what it publishes; macOS .app; Android .apk signed with
+# a debug key; iOS only a compile check). See docs/stores.md for the secrets.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env: # dependencies come from gtr_modules, never from the network (ADR-0001)
+  GOPROXY: "off"
+  GOWORK: "off"
+  GOFLAGS: -mod=mod
+  GTR_GOPROXY: https://proxy.golang.org
+  FYNE_TOOLS: fyne.io/tools/cmd/fyne@v1.7.5
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-amd64, runner: ubuntu-24.04, target: linux }
+          - { name: linux-arm64, runner: ubuntu-24.04-arm, target: linux }
+          - { name: windows-amd64, runner: windows-latest, target: windows }
+          - { name: macos-universal, runner: macos-latest, target: darwin }
+          - { name: android, runner: ubuntu-24.04, target: android }
+          - { name: ios, runner: macos-latest, target: ios }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+      - name: gtr and the fyne tool
+        shell: bash
+        env:
+          GOPROXY: https://proxy.golang.org,direct
+          GOFLAGS: ""
+        run: |
+          git clone --depth 1 https://github.com/shibisty/gtr-manager "$RUNNER_TEMP/gtr-manager"
+          (cd "$RUNNER_TEMP/gtr-manager" && go build -o "$RUNNER_TEMP/gtr-bin/gtr$(go env GOEXE)" ./cmd/gtr-manager)
+          GOBIN="$RUNNER_TEMP/gtr-bin" go install "$FYNE_TOOLS"
+          echo "$RUNNER_TEMP/gtr-bin" >> "$GITHUB_PATH"
+      - name: gtr install
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: gtr install
+      - name: version
+        id: version
+        shell: bash
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || v="$(sed -n 's/^ *Version = "\(.*\)"/\1/p' FyneApp.toml)"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "build=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          mkdir -p dist
+
+      # Linux: a tar.xz with the binary, icon and .desktop file (make install).
+      - name: Linux packages
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev libwayland-dev
+          fyne package -os linux -release -app-version ${{ steps.version.outputs.version }} -app-build ${{ steps.version.outputs.build }}
+          mv "Mock Studio.tar.xz" "dist/MockStudio-${{ steps.version.outputs.version }}-${{ matrix.name }}.tar.xz"
+
+      # Windows: the .exe, and an .msix for the Microsoft Store.
+      - name: Windows packages
+        if: matrix.target == 'windows'
+        shell: pwsh
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME || 'MockStudio' }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER || 'CN=Mock Studio' }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME || 'shibisty' }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          fyne package -os windows -release -app-version $v -app-build ${{ steps.version.outputs.build }}
+          Copy-Item "Mock Studio.exe" "dist/MockStudio-$v-windows-amd64.exe"
+          # MSIX: the exe, the assets and the manifest with the Store identity.
+          New-Item -ItemType Directory msix | Out-Null
+          Copy-Item "Mock Studio.exe" msix/
+          Copy-Item -Recurse packaging/msix/Assets msix/Assets
+          $env:MSIX_VERSION = "$v.0"
+          $manifest = Get-Content packaging/msix/AppxManifest.xml -Raw
+          foreach ($name in 'MSIX_IDENTITY_NAME','MSIX_PUBLISHER','MSIX_PUBLISHER_DISPLAY_NAME','MSIX_VERSION') {
+            $manifest = $manifest.Replace('${' + $name + '}', [Environment]::GetEnvironmentVariable($name))
+          }
+          Set-Content -Path msix/AppxManifest.xml -Value $manifest -Encoding utf8
+          $kit = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object FullName | Select-Object -Last 1
+          $msix = "dist/MockStudio-$v-windows-amd64.msix"
+          & $kit.FullName pack /o /d msix /p $msix
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($env:WINDOWS_CERTIFICATE) { # sideloading outside the Store needs a signed package
+            [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\cert.pfx", [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+            $signtool = Join-Path $kit.DirectoryName "signtool.exe"
+            & $signtool sign /fd SHA256 /f "$env:RUNNER_TEMP\cert.pfx" /p $env:WINDOWS_CERTIFICATE_PASSWORD $msix "dist/MockStudio-$v-windows-amd64.exe"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      # macOS: a universal .app in a .dmg; signed and notarized when the secrets are set.
+      - name: macOS packages
+        if: matrix.target == 'darwin'
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          v=${{ steps.version.outputs.version }}
+          # One build per architecture (the darwin/<arch> target sets GOARCH and the C
+          # compiler's -arch), then one universal binary in the arm64 bundle.
+          for arch in arm64 amd64; do
+            fyne package -os darwin/$arch -release -app-version $v -app-build ${{ steps.version.outputs.build }}
+            mv "Mock Studio.app" "Mock Studio-$arch.app"
+          done
+          exe="$(ls "Mock Studio-arm64.app/Contents/MacOS")"
+          cp -R "Mock Studio-arm64.app" "Mock Studio.app"
+          lipo -create "Mock Studio-arm64.app/Contents/MacOS/$exe" "Mock Studio-amd64.app/Contents/MacOS/$exe" \
+            -output "Mock Studio.app/Contents/MacOS/$exe"
+          lipo -info "Mock Studio.app/Contents/MacOS/$exe"
+          if [ -n "$MACOS_CERTIFICATE" ]; then
+            echo "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+            security create-keychain -p ci "$RUNNER_TEMP/ci.keychain"
+            security set-keychain-settings "$RUNNER_TEMP/ci.keychain"
+            security unlock-keychain -p ci "$RUNNER_TEMP/ci.keychain"
+            security import "$RUNNER_TEMP/cert.p12" -k "$RUNNER_TEMP/ci.keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            security list-keychains -d user -s "$RUNNER_TEMP/ci.keychain"
+            security set-key-partition-list -S apple-tool:,apple: -s -k ci "$RUNNER_TEMP/ci.keychain"
+            codesign --force --deep --options runtime --timestamp --sign "$MACOS_SIGNING_IDENTITY" "Mock Studio.app"
+          fi
+          hdiutil create -volname "Mock Studio" -srcfolder "Mock Studio.app" -ov -format UDZO "dist/MockStudio-$v-macos-universal.dmg"
+          if [ -n "$MACOS_CERTIFICATE" ] && [ -n "$APPLE_ID" ]; then
+            xcrun notarytool submit "dist/MockStudio-$v-macos-universal.dmg" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+            xcrun stapler staple "dist/MockStudio-$v-macos-universal.dmg"
+          fi
+
+      # Android: an .apk (debug-signed without a keystore), and an .aab for Google Play when
+      # the upload keystore is set.
+      - name: Android packages
+        if: matrix.target == 'android'
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_NAME: ${{ secrets.ANDROID_KEY_NAME }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          v=${{ steps.version.outputs.version }}
+          # Without -release fyne writes a debug-signed .apk; with -release an unsigned .aab.
+          fyne package -os android -app-version $v -app-build ${{ steps.version.outputs.build }}
+          mv ./*.apk "dist/MockStudio-$v-android.apk"
+          if [ -n "$ANDROID_KEYSTORE" ]; then
+            echo "$ANDROID_KEYSTORE" | base64 --decode > "$RUNNER_TEMP/upload.keystore"
+            fyne release -os android -app-version $v -app-build ${{ steps.version.outputs.build }} \
+              -keystore "$RUNNER_TEMP/upload.keystore" -keystore-pass "$ANDROID_KEYSTORE_PASSWORD" \
+              -key-name "$ANDROID_KEY_NAME" -key-pass "$ANDROID_KEY_PASSWORD"
+            mv ./*.aab "dist/MockStudio-$v-android.aab"
+          fi
+
+      # iOS: an .ipa for the App Store when the distribution certificate and profile are set.
+      # fyne needs a signing certificate even for simulator builds, so without one the job
+      # only checks that the app compiles for iOS.
+      - name: iOS packages
+        if: matrix.target == 'ios'
+        env:
+          IOS_CERTIFICATE: ${{ secrets.IOS_CERTIFICATE }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_CERTIFICATE_NAME: ${{ secrets.IOS_CERTIFICATE_NAME }}
+          IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE }}
+          IOS_PROFILE_NAME: ${{ secrets.IOS_PROFILE_NAME }}
+        run: |
+          v=${{ steps.version.outputs.version }}
+          if [ -z "$IOS_CERTIFICATE" ]; then
+            sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+            CGO_ENABLED=1 GOOS=ios GOARCH=arm64 \
+              CC="$(xcrun --sdk iphoneos --find clang) -isysroot $sdk -arch arm64 -miphoneos-version-min=13.0" \
+              CGO_CFLAGS="-fembed-bitcode=off" go build -o /dev/null .
+            echo "::notice::No iOS signing secrets: the app compiles for iOS, no .ipa was made."
+            exit 0
+          fi
+          echo "$IOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/ios.p12"
+          security create-keychain -p ci "$RUNNER_TEMP/ci.keychain"
+          security set-keychain-settings "$RUNNER_TEMP/ci.keychain"
+          security unlock-keychain -p ci "$RUNNER_TEMP/ci.keychain"
+          security import "$RUNNER_TEMP/ios.p12" -k "$RUNNER_TEMP/ci.keychain" -P "$IOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security list-keychains -d user -s "$RUNNER_TEMP/ci.keychain"
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci "$RUNNER_TEMP/ci.keychain"
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          echo "$IOS_PROVISIONING_PROFILE" | base64 --decode > "$HOME/Library/MobileDevice/Provisioning Profiles/mockstudio.mobileprovision"
+          fyne release -os ios -app-version $v -app-build ${{ steps.version.outputs.build }} \
+            -certificate "$IOS_CERTIFICATE_NAME" -profile "$IOS_PROFILE_NAME"
+          mv "Mock Studio.ipa" "dist/MockStudio-$v-ios.ipa"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: ${{ matrix.target == 'ios' && 'ignore' || 'error' }}
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Mock Studio ${GITHUB_REF_NAME#v}" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber

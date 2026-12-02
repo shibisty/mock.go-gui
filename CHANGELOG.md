@@ -25,5 +25,5 @@ All notable changes to this project are documented in this file. The format foll
   - Desktop (Windows, macOS, Linux) and mobile (Android, iOS) layouts.
 - Packaging: FyneApp.toml, the icon, an MSIX manifest for the Microsoft Store, and GitHub
   Actions: CI (tests on Linux, Windows and macOS, staticcheck) and releases (Linux amd64 and
-  arm64, Windows .exe and .msix, macOS universal .dmg, Android .apk/.aab, iOS .ipa or a
-  simulator build) with optional signing.
+  arm64, Windows .exe and .msix, macOS universal .dmg, Android .apk/.aab, iOS .ipa, or an
+  iOS compile check without signing secrets) with optional signing.

@@ -13,8 +13,7 @@ Secrets and variables → Actions).
 | `MockStudio-<v>-macos-universal.dmg` | always | `MACOS_*` + notarization with `APPLE_*` | direct download |
 | `MockStudio-<v>-android.apk` | always (debug key) | — | direct install |
 | `MockStudio-<v>-android.aab` | with `ANDROID_*` | the upload key | Google Play |
-| `MockStudio-<v>-ios.ipa` | with `IOS_*` | Apple Distribution | App Store / TestFlight |
-| `MockStudio-<v>-ios-simulator.zip` | without `IOS_*` | — | checks the iOS build |
+| `MockStudio-<v>-ios.ipa` | with `IOS_*` | Apple Distribution | App Store / TestFlight (without the secrets the job only checks that the app compiles for iOS: fyne needs a certificate even for simulator builds) |
 
 The app ID everywhere is `io.github.shibisty.mockstudio` (FyneApp.toml); it cannot change
 once the app is published.
