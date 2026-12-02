@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -38,6 +39,8 @@ type serverView struct {
 	routes     []string
 	routesList *widget.List
 	routesNote *widget.Label
+
+	background sync.WaitGroup // conversions running for this view
 
 	requests *requestsTab
 	document *documentTab
@@ -229,7 +232,9 @@ func (v *serverView) collection() ([]byte, error) {
 func (v *serverView) exportCollection() {
 	progress := dialog.NewCustomWithoutButtons(lang.L("Converting…"), widget.NewProgressBarInfinite(), v.s.win)
 	progress.Show()
+	v.background.Add(1)
 	go func() {
+		defer v.background.Done()
 		data, err := v.collection()
 		uiDo(func() {
 			progress.Hide()

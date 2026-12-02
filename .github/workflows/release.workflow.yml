@@ -142,7 +142,10 @@ jobs:
             security set-key-partition-list -S apple-tool:,apple: -s -k ci "$RUNNER_TEMP/ci.keychain"
             codesign --force --deep --options runtime --timestamp --sign "$MACOS_SIGNING_IDENTITY" "Mock Studio.app"
           fi
-          hdiutil create -volname "Mock Studio" -srcfolder "Mock Studio.app" -ov -format UDZO "dist/MockStudio-$v-macos-universal.dmg"
+          # The image: the app and a link to /Applications. hdiutil's own size estimate is
+          # too small for this bundle ("No space left on device"), so the size is given.
+          mkdir dmg && mv "Mock Studio.app" dmg/ && ln -s /Applications dmg/Applications
+          hdiutil create -volname "Mock Studio" -srcfolder dmg -size 400m -ov -format UDZO "dist/MockStudio-$v-macos-universal.dmg"
           if [ -n "$MACOS_CERTIFICATE" ] && [ -n "$APPLE_ID" ]; then
             xcrun notarytool submit "dist/MockStudio-$v-macos-universal.dmg" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
             xcrun stapler staple "dist/MockStudio-$v-macos-universal.dmg"

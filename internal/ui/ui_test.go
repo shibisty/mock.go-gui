@@ -298,6 +298,7 @@ func TestExportCollection(t *testing.T) {
 		t.Fatalf("%v %s", err, data)
 	}
 	s.view.exportCollection()
+	s.view.background.Wait() // the conversion runs in the background
 	f = s.newServerForm()
 	selectSource(f, sourceBlankPostman)
 	f.port.SetText("0")
